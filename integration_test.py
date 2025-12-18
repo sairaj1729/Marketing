@@ -2,7 +2,7 @@ import requests
 import json
 
 def test_backend_endpoints():
-    base_url = "http://localhost:8003"
+    base_url = "http://localhost:8000"
     
     # Test health endpoint
     print("Testing health endpoint...")

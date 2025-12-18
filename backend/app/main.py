@@ -65,3 +65,30 @@ async def health_check():
         "status": "healthy",
         "service": "LinkedIn AutoMarketer API"
     }
+
+# Debug endpoint to check token
+@app.get("/debug/token")
+async def debug_token(token: str):
+    """
+    Debug endpoint to check if a token is valid
+    """
+    from app.core.security import decode_access_token
+    from app.utils.helpers import get_user_by_email
+    import logging
+    
+    logger = logging.getLogger(__name__)
+    logger.debug(f"Debugging token: {token[:20]}...")
+    
+    token_data = decode_access_token(token)
+    if not token_data or not token_data.email:
+        logger.warning("Could not validate credentials - token data invalid")
+        return {"valid": False, "error": "Could not validate credentials"}
+    
+    logger.debug(f"Token data email: {token_data.email}")
+    user = await get_user_by_email(token_data.email)
+    if not user:
+        logger.warning(f"User not found: {token_data.email}")
+        return {"valid": False, "error": "User not found"}
+    
+    logger.debug(f"User found: {user.email}")
+    return {"valid": True, "user": user.email}

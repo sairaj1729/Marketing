@@ -1,25 +1,16 @@
-from pydantic import BaseModel, EmailStr
-from typing import Optional, Dict, Any
+from pydantic import BaseModel, EmailStr, BeforeValidator
+from typing import Optional, Dict, Any, Annotated
 from datetime import datetime
 from bson import ObjectId
 
-class PyObjectId(ObjectId):
-    @classmethod
-    def __get_pydantic_json_schema__(cls, _schema, _handler):
-        return {
-            "type": "string",
-            "format": "objectid"
-        }
+def validate_object_id(v):
+    if isinstance(v, ObjectId):
+        return str(v)
+    if isinstance(v, str) and ObjectId.is_valid(v):
+        return v
+    raise ValueError("Invalid ObjectId")
 
-    @classmethod
-    def __get_validators__(cls):
-        yield cls.validate
-
-    @classmethod
-    def validate(cls, v):
-        if not ObjectId.is_valid(v):
-            raise ValueError("Invalid objectid")
-        return ObjectId(v)
+PyObjectId = Annotated[str, BeforeValidator(validate_object_id)]
 
 class UserSettings(BaseModel):
     notifications: Dict[str, bool] = {
@@ -37,6 +28,7 @@ class User(BaseModel):
     hashed_password: str
     linkedin_token: Optional[str] = None
     linkedin_refresh_token: Optional[str] = None
+    linkedin_profile: Optional[Dict[str, Any]] = None
     settings: UserSettings = UserSettings()
     created_at: datetime = datetime.now()
     updated_at: datetime = datetime.now()

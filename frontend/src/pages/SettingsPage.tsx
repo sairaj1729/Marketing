@@ -1,12 +1,113 @@
 import { motion } from "framer-motion";
-import { Settings, Key, User, Bell } from "lucide-react";
+import { Settings, Key, User, Bell, Clock } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { useEffect, useState } from "react";
 
 export default function SettingsPage() {
+  const [linkedinConnected, setLinkedinConnected] = useState(false);
+  const [linkedinClientId, setLinkedinClientId] = useState("");
+  const [linkedinClientSecret, setLinkedinClientSecret] = useState("");
+  const [connectionExpiry, setConnectionExpiry] = useState<number | null>(null);
+
+  useEffect(() => {
+    // Check if LinkedIn is already connected
+    const checkConnectionStatus = () => {
+      const accessToken = localStorage.getItem("linkedin_access_token");
+      const memberUrn = localStorage.getItem("linkedin_member_urn");
+      const expiryTime = localStorage.getItem("linkedin_expiry_time");
+      
+      if (accessToken && memberUrn) {
+        setLinkedinConnected(true);
+        if (expiryTime) {
+          setConnectionExpiry(parseInt(expiryTime, 10));
+        }
+      } else {
+        setLinkedinConnected(false);
+        setConnectionExpiry(null);
+      }
+    };
+    
+    checkConnectionStatus();
+    
+    // Load saved API keys if any
+    const savedClientId = localStorage.getItem("linkedin_client_id");
+    const savedClientSecret = localStorage.getItem("linkedin_client_secret");
+    
+    if (savedClientId) setLinkedinClientId(savedClientId);
+    if (savedClientSecret) setLinkedinClientSecret(savedClientSecret);
+    
+    // Set up interval to check connection status periodically
+    const interval = setInterval(checkConnectionStatus, 60000); // Check every minute
+    
+    return () => clearInterval(interval);
+  }, []);
+
+  const getConnectionExpiryText = () => {
+    if (!connectionExpiry) return "";
+    
+    const now = Date.now();
+    const expiry = connectionExpiry;
+    const timeLeft = expiry - now;
+    
+    if (timeLeft <= 0) {
+      return "Expired";
+    }
+    
+    const days = Math.floor(timeLeft / (1000 * 60 * 60 * 24));
+    const hours = Math.floor((timeLeft % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+    const minutes = Math.floor((timeLeft % (1000 * 60 * 60)) / (1000 * 60));
+    
+    if (days > 0) {
+      return `Expires in ${days}d ${hours}h`;
+    } else if (hours > 0) {
+      return `Expires in ${hours}h ${minutes}m`;
+    } else {
+      return `Expires in ${minutes} minutes`;
+    }
+  };
+
+  const handleConnectLinkedIn = () => {
+    // Save API keys to localStorage
+    localStorage.setItem("linkedin_client_id", linkedinClientId);
+    localStorage.setItem("linkedin_client_secret", linkedinClientSecret);
+    
+    // Redirect to LinkedIn OAuth
+    const clientId = linkedinClientId;
+    const redirectUri = encodeURIComponent("http://localhost:8080/callback");
+    const scope = encodeURIComponent("openid profile email w_member_social");
+    
+    const authUrl = `https://www.linkedin.com/oauth/v2/authorization?response_type=code&client_id=${clientId}&redirect_uri=${redirectUri}&scope=${scope}`;
+    
+    window.location.href = authUrl;
+  };
+
+  const handleDisconnectLinkedIn = () => {
+    localStorage.removeItem("linkedin_access_token");
+    localStorage.removeItem("linkedin_member_urn");
+    localStorage.removeItem("linkedin_expiry_time");
+    setLinkedinConnected(false);
+    setConnectionExpiry(null);
+  };
+
+  const handleSaveApiKeys = () => {
+    localStorage.setItem("linkedin_client_id", linkedinClientId);
+    localStorage.setItem("linkedin_client_secret", linkedinClientSecret);
+    
+    // Show success message
+    const toast = document.createElement("div");
+    toast.className = "fixed top-4 right-4 bg-green-500 text-white px-4 py-2 rounded-md shadow-lg z-50";
+    toast.textContent = "API keys saved successfully";
+    document.body.appendChild(toast);
+    
+    setTimeout(() => {
+      document.body.removeChild(toast);
+    }, 3000);
+  };
+
   return (
     <div className="min-h-screen p-8">
       <motion.div
@@ -37,11 +138,34 @@ export default function SettingsPage() {
                 <div className="glass p-4 rounded-lg flex items-center justify-between">
                   <div>
                     <p className="font-semibold">LinkedIn Account</p>
-                    <p className="text-sm text-muted-foreground">Not connected</p>
+                    <p className="text-sm text-muted-foreground">
+                      {linkedinConnected ? "Connected" : "Not connected"}
+                    </p>
+                    {linkedinConnected && connectionExpiry && (
+                      <div className="flex items-center mt-1">
+                        <Clock className="w-4 h-4 mr-1 text-muted-foreground" />
+                        <span className="text-xs text-muted-foreground">
+                          {getConnectionExpiryText()}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                  <Button className="bg-gradient-to-r from-primary to-secondary hover:opacity-90 text-white">
-                    Connect LinkedIn
-                  </Button>
+                  {linkedinConnected ? (
+                    <Button 
+                      variant="destructive" 
+                      onClick={handleDisconnectLinkedIn}
+                    >
+                      Disconnect
+                    </Button>
+                  ) : (
+                    <Button 
+                      className="bg-gradient-to-r from-primary to-secondary hover:opacity-90 text-white"
+                      onClick={handleConnectLinkedIn}
+                      disabled={!linkedinClientId || !linkedinClientSecret}
+                    >
+                      Connect LinkedIn
+                    </Button>
+                  )}
                 </div>
               </div>
             </Card>
@@ -67,6 +191,8 @@ export default function SettingsPage() {
                     type="password"
                     placeholder="Enter your LinkedIn Client ID"
                     className="glass mt-2"
+                    value={linkedinClientId}
+                    onChange={(e) => setLinkedinClientId(e.target.value)}
                   />
                 </div>
                 <div>
@@ -76,9 +202,14 @@ export default function SettingsPage() {
                     type="password"
                     placeholder="Enter your LinkedIn Client Secret"
                     className="glass mt-2"
+                    value={linkedinClientSecret}
+                    onChange={(e) => setLinkedinClientSecret(e.target.value)}
                   />
                 </div>
-                <Button className="w-full bg-gradient-to-r from-secondary to-accent hover:opacity-90 text-white">
+                <Button 
+                  className="w-full bg-gradient-to-r from-secondary to-accent hover:opacity-90 text-white"
+                  onClick={handleSaveApiKeys}
+                >
                   Save API Keys
                 </Button>
               </div>

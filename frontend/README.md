@@ -60,6 +60,13 @@ This project is built with:
 - shadcn-ui
 - Tailwind CSS
 
+## New Features
+
+- Email marketing capabilities with SMTP support
+- Email preview modal with attachment support
+- LinkedIn post generation and sharing
+- LinkedIn-like post preview interface
+
 ## How can I deploy this project?
 
 Simply open [Lovable](https://lovable.dev/projects/e74ba7d9-49f1-4409-8066-a6dbc02fb9a2) and click on Share -> Publish.

@@ -10,6 +10,7 @@ Backend API for the LinkedIn marketing automation tool built with FastAPI and Mo
 - Post scheduling and automated publishing
 - Analytics dashboard
 - User settings management
+- Email marketing capabilities
 
 ## Tech Stack
 
@@ -117,6 +118,12 @@ backend/
 | `LINKEDIN_CLIENT_SECRET` | LinkedIn OAuth client secret | No |
 | `AI_API_KEY` | OpenAI API key | No |
 | `AI_MODEL` | AI model to use | No |
+| `EMAIL_HOST` | SMTP server hostname | No |
+| `EMAIL_PORT` | SMTP server port | No |
+| `EMAIL_USERNAME` | SMTP username | No |
+| `EMAIL_PASSWORD` | SMTP password | No |
+| `EMAIL_USE_TLS` | Use TLS for SMTP | No |
+| `DEFAULT_FROM_EMAIL` | Default sender email | No |
 | `FRONTEND_URL` | Frontend URL for CORS | Yes |
 
 ## API Endpoints
@@ -147,6 +154,10 @@ backend/
 ### Settings
 - `GET /api/v1/settings/` - Get user settings
 - `PUT /api/v1/settings/` - Update user settings
+
+### Emails
+- `POST /api/v1/emails/` - Send email
+- `POST /api/v1/emails/with-attachment` - Send email with attachment
 
 ## Development
 

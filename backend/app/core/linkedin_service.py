@@ -1,15 +1,17 @@
 from app.config.settings import settings
-import aiohttp
+import requests
 from typing import Dict, Any, Optional
-import json
+import urllib.parse
+import os
 
 class LinkedInService:
     def __init__(self):
         self.client_id = settings.LINKEDIN_CLIENT_ID
         self.client_secret = settings.LINKEDIN_CLIENT_SECRET
+        self.redirect_uri = settings.LINKEDIN_REDIRECT_URI or os.getenv("LINKEDIN_REDIRECT_URI", f"{settings.FRONTEND_URL}/callback")
         self.base_url = "https://api.linkedin.com/v2"
     
-    async def exchange_code_for_token(self, code: str, redirect_uri: str) -> Dict[str, Any]:
+    def exchange_code_for_token(self, code: str, redirect_uri: str) -> Dict[str, Any]:
         """
         Exchange authorization code for access token
         """
@@ -22,82 +24,224 @@ class LinkedInService:
             "client_secret": self.client_secret
         }
         
-        async with aiohttp.ClientSession() as session:
-            async with session.post(url, data=data) as response:
-                response_data = await response.json()
-                return response_data
+        response = requests.post(url, data=data)
+        response_data = response.json()
+        return response_data
     
-    async def get_user_profile(self, access_token: str) -> Dict[str, Any]:
+    def get_user_profile(self, access_token: str) -> Dict[str, Any]:
         """
-        Get user profile information
+        Get user profile information using the new OpenID Connect endpoint
         """
-        url = f"{self.base_url}/me"
+        url = f"{self.base_url}/userinfo"
         headers = {
             "Authorization": f"Bearer {access_token}"
         }
         
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, headers=headers) as response:
-                response_data = await response.json()
-                return response_data
+        response = requests.get(url, headers=headers)
+        response_data = response.json()
+        return response_data
     
-    async def post_content(self, access_token: str, content: str) -> Dict[str, Any]:
+    def get_detailed_profile(self, access_token: str) -> Dict[str, Any]:
+        """
+        Get detailed user profile information using the LinkedIn API
+        """
+        try:
+            # First try to get basic profile info
+            basic_profile = self.get_user_profile(access_token)
+            
+            # Try to get additional profile information
+            url = f"{self.base_url}/me"
+            headers = {
+                "Authorization": f"Bearer {access_token}"
+            }
+            
+            response = requests.get(url, headers=headers)
+            if response.status_code == 200:
+                detailed_data = response.json()
+                # Merge the data
+                basic_profile.update(detailed_data)
+            
+            return basic_profile
+        except Exception as e:
+            # Return basic profile if detailed fetch fails
+            return self.get_user_profile(access_token)
+    
+    def post_content(self, access_token: str, member_urn: str, content: str, image_url: Optional[str] = None) -> Dict[str, Any]:
         """
         Post content to LinkedIn
+        
+        Args:
+            access_token: LinkedIn OAuth access token
+            member_urn: LinkedIn member URN (e.g., urn:li:person:ABC123)
+            content: Content to post
+            image_url: Optional image URL to include
+            
+        Returns:
+            Dictionary with success status and LinkedIn post ID
         """
-        # First, get user profile to get the user ID
-        profile = await self.get_user_profile(access_token)
-        user_id = profile.get("id")
-        
-        if not user_id:
-            return {"error": "Could not retrieve user ID"}
-        
-        # Post content
-        url = f"{self.base_url}/ugcPosts"
-        headers = {
-            "Authorization": f"Bearer {access_token}",
-            "Content-Type": "application/json",
-            "X-Restli-Protocol-Version": "2.0.0"
-        }
-        
-        payload = {
-            "author": f"urn:li:person:{user_id}",
-            "lifecycleState": "PUBLISHED",
-            "specificContent": {
-                "com.linkedin.ugc.ShareContent": {
-                    "shareCommentary": {
-                        "text": content
-                    },
-                    "shareMediaCategory": "NONE"
+        try:
+            # Prepare the post payload
+            payload = {
+                "author": member_urn,
+                "lifecycleState": "PUBLISHED",
+                "specificContent": {
+                    "com.linkedin.ugc.ShareContent": {
+                        "shareCommentary": {"text": content},
+                        "shareMediaCategory": "IMAGE" if image_url else "NONE"
+                    }
+                },
+                "visibility": {
+                    "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"
                 }
-            },
-            "visibility": {
-                "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"
             }
-        }
-        
-        async with aiohttp.ClientSession() as session:
-            async with session.post(url, headers=headers, json=payload) as response:
-                response_data = await response.json()
-                return response_data
+            
+            # Add image if provided
+            if image_url:
+                payload["specificContent"]["com.linkedin.ugc.ShareContent"]["media"] = [
+                    {
+                        "status": "READY",
+                        "description": {"text": "Image for post"},
+                        "media": image_url,
+                        "title": {"text": "Image"}
+                    }
+                ]
+            
+            # Make the API request
+            url = f"{self.base_url}/ugcPosts"
+            headers = {
+                "Authorization": f"Bearer {access_token}",
+                "X-Restli-Protocol-Version": "2.0.0",
+                "Content-Type": "application/json"
+            }
+            
+            response = requests.post(url, headers=headers, json=payload)
+            
+            # Check if the request was successful
+            if response.status_code in (200, 201):
+                response_data = response.json()
+                linkedin_post_id = response_data.get("id", "")
+                
+                return {
+                    "success": True,
+                    "linkedin_post_id": linkedin_post_id,
+                    "message": "Post published to LinkedIn successfully"
+                }
+            else:
+                error_text = response.text
+                return {
+                    "success": False,
+                    "message": f"Failed to post to LinkedIn. Status: {response.status_code} - {error_text}"
+                }
+                
+        except Exception as e:
+            return {
+                "success": False,
+                "message": f"Error posting to LinkedIn: {str(e)}"
+            }
     
-    async def get_post_analytics(self, access_token: str, post_urn: str) -> Dict[str, Any]:
+    def get_post_engagement(self, access_token: str, post_urn: str) -> Dict[str, Any]:
         """
-        Get analytics for a specific post
-        """
-        url = f"{self.base_url}/organizationalEntityShareStatistics"
-        headers = {
-            "Authorization": f"Bearer {access_token}"
-        }
-        params = {
-            "q": "organizationalEntity",
-            "organizationalEntity": post_urn
-        }
+        Get engagement metrics for a LinkedIn post
         
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, headers=headers, params=params) as response:
-                response_data = await response.json()
-                return response_data
+        Args:
+            access_token: LinkedIn OAuth access token
+            post_urn: LinkedIn post URN (e.g., urn:li:share:123456789 or just the ID part)
+            
+        Returns:
+            Dictionary with engagement metrics
+        """
+        try:
+            # Make the API request to get post statistics
+            headers = {
+                "Authorization": f"Bearer {access_token}",
+                "X-Restli-Protocol-Version": "2.0.0"
+            }
+            
+            # Ensure we have a proper URN format
+            if not post_urn.startswith("urn:li:share:"):
+                post_urn = f"urn:li:share:{post_urn}"
+            
+            # Extract just the ID part for the API call
+            if post_urn.startswith("urn:li:share:"):
+                post_id = post_urn.replace("urn:li:share:", "")
+            else:
+                post_id = post_urn
+            
+            # URL encode the post ID to handle special characters
+            encoded_post_id = urllib.parse.quote(post_id, safe='')
+            
+            # Use the correct endpoint for social actions
+            url = f"{self.base_url}/socialActions/{encoded_post_id}"
+            
+            response = requests.get(url, headers=headers)
+            
+            # Check if the request was successful
+            if response.status_code == 200:
+                response_data = response.json()
+                
+                # Parse engagement metrics from response
+                metrics = {
+                    "views": 0,
+                    "likes": 0,
+                    "comments": 0,
+                    "shares": 0,
+                    "impressions": 0,
+                    "engagement_rate": 0.0
+                }
+                
+                # Extract likes count if available
+                if "likesSummary" in response_data:
+                    metrics["likes"] = response_data["likesSummary"].get("aggregatedTotalLikes", 0)
+                
+                # Extract comments count if available
+                if "commentsSummary" in response_data:
+                    metrics["comments"] = response_data["commentsSummary"].get("aggregatedTotalComments", 0)
+                
+                return {
+                    "success": True,
+                    "metrics": metrics
+                }
+            elif response.status_code == 404:
+                # Post not found, return zeros
+                return {
+                    "success": True,
+                    "metrics": {
+                        "views": 0,
+                        "likes": 0,
+                        "comments": 0,
+                        "shares": 0,
+                        "impressions": 0,
+                        "engagement_rate": 0.0
+                    }
+                }
+            else:
+                error_text = response.text
+                return {
+                    "success": False,
+                    "message": f"Failed to fetch engagement metrics. Status: {response.status_code} - {error_text}",
+                    "metrics": {
+                        "views": 0,
+                        "likes": 0,
+                        "comments": 0,
+                        "shares": 0,
+                        "impressions": 0,
+                        "engagement_rate": 0.0
+                    }
+                }
+                
+        except Exception as e:
+            return {
+                "success": False,
+                "message": f"Error fetching engagement metrics: {str(e)}",
+                "metrics": {
+                    "views": 0,
+                    "likes": 0,
+                    "comments": 0,
+                    "shares": 0,
+                    "impressions": 0,
+                    "engagement_rate": 0.0
+                }
+            }
 
 # Global instance
 linkedin_service = LinkedInService()

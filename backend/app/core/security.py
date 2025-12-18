@@ -4,9 +4,19 @@ from jose import jwt, JWTError
 from passlib.context import CryptContext
 from app.config.settings import settings
 from app.schemas.auth import TokenData
+import logging
+
+# Set up logging
+logging.basicConfig(level=logging.DEBUG)
+logger = logging.getLogger(__name__)
 
 # Password hashing
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+# Use a simpler configuration to avoid bcrypt issues
+pwd_context = CryptContext(
+    schemes=["pbkdf2_sha256"],
+    default="pbkdf2_sha256",
+    pbkdf2_sha256__default_rounds=29000,
+)
 
 # JWT
 ALGORITHM = "HS256"
@@ -29,10 +39,14 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 
 def decode_access_token(token: str) -> Optional[TokenData]:
     try:
+        logger.debug(f"Decoding token with secret key: {settings.SECRET_KEY[:10]}...")
         payload = jwt.decode(token, settings.SECRET_KEY, algorithms=[ALGORITHM])
+        logger.debug(f"Token payload: {payload}")
         email: str = payload.get("sub")
         if email is None:
+            logger.warning("No email in token payload")
             return None
         return TokenData(email=email)
-    except JWTError:
+    except JWTError as e:
+        logger.error(f"JWT decode error: {e}")
         return None

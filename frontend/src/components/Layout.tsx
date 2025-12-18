@@ -4,7 +4,7 @@ import { Home, Sparkles, BarChart3, Calendar, Settings } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 
 interface LayoutProps {
-  children: ReactNode;
+  children?: ReactNode;
 }
 
 const navItems = [

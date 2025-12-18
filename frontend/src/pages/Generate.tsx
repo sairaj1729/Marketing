@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { motion } from "framer-motion";
-import { Sparkles, Copy, RefreshCw, Send } from "lucide-react";
+import { Sparkles, Copy, RefreshCw, Send, Share, Mail, Loader2, Calendar } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
-
+import LinkedInPreviewModal from "@/components/LinkedInPreviewModal";
+import EmailPreviewModal from "@/components/EmailPreviewModal";
+import SchedulePostModal from "@/components/SchedulePostModal";
 export default function Generate() {
   const [topic, setTopic] = useState("");
   const [tone, setTone] = useState("professional");
@@ -15,6 +17,12 @@ export default function Generate() {
   const [url, setUrl] = useState("");
   const [generatedPost, setGeneratedPost] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
+  const [isPosting, setIsPosting] = useState(false);
+  const [isSendingEmail, setIsSendingEmail] = useState(false);
+  const [isScheduling, setIsScheduling] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [showEmailPreview, setShowEmailPreview] = useState(false);
+  const [showScheduleModal, setShowScheduleModal] = useState(false);
 
   const handleGenerate = async () => {
     if (!topic.trim()) {
@@ -87,6 +95,256 @@ The future is here, and it's exciting!
   const handleCopy = () => {
     navigator.clipboard.writeText(generatedPost);
     toast.success("Copied to clipboard!");
+  };
+
+  const handleSchedulePost = async (scheduledDateTime: string, postContent?: string) => {
+    setIsScheduling(true);
+    
+    try {
+      // Check if user is authenticated with our app
+      const userToken = localStorage.getItem("token");
+      console.log("User token:", userToken ? `${userToken.substring(0, 20)}...` : "NOT FOUND");
+      
+      if (!userToken) {
+        toast.error("Not logged in", {
+          description: "Please log in to the application first",
+        });
+        setIsScheduling(false);
+        return;
+      }
+      
+      // Use provided content or generated post
+      const contentToSchedule = postContent || generatedPost;
+      
+      // Schedule post via backend API
+      const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/api/v1/posts/scheduled`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${userToken}`
+        },
+        body: JSON.stringify({
+          content: contentToSchedule,
+          scheduled_datetime: scheduledDateTime
+        })
+      });
+      
+      console.log("Schedule API response status:", response.status);
+      
+      if (!response.ok) {
+        const errorData = await response.json();
+        console.error("Schedule API error response:", errorData);
+        
+        // If it's an authentication error, clear the token and redirect to login
+        if (response.status === 401) {
+          localStorage.removeItem("token");
+          window.location.href = "/login";
+          throw new Error("Session expired. Please log in again.");
+        }
+        
+        throw new Error(errorData.detail || "Failed to schedule post");
+      }
+      
+      const data = await response.json();
+      console.log("Schedule API success response:", data);
+      
+      toast.success("Post Scheduled", {
+        description: "Your post has been successfully scheduled",
+      });
+      
+      // Close the schedule modal
+      setShowScheduleModal(false);
+    } catch (err) {
+      console.error("Error scheduling post:", err);
+      toast.error("Failed to schedule post", {
+        description: err instanceof Error ? err.message : "An unknown error occurred",
+      });
+    } finally {
+      setIsScheduling(false);
+    }
+  };
+
+  const handleShowPreview = () => {
+    if (!generatedPost) {
+      toast.error("No post to preview", {
+        description: "Please generate a post first",
+      });
+      return;
+    }
+    setShowPreview(true);
+  };
+
+  const handlePostToLinkedIn = async () => {
+    if (!generatedPost) return;
+    
+    setIsPosting(true);
+    
+    try {
+      // Check if user is authenticated with our app
+      const userToken = localStorage.getItem("token");
+      console.log("User token:", userToken ? `${userToken.substring(0, 20)}...` : "NOT FOUND");
+      
+      if (!userToken) {
+        toast.error("Not logged in", {
+          description: "Please log in to the application first",
+        });
+        setIsPosting(false);
+        return;
+      }
+      
+      // Get LinkedIn access token and member URN from localStorage
+      const accessToken = localStorage.getItem("linkedin_access_token");
+      const memberUrn = localStorage.getItem("linkedin_member_urn");
+      
+      console.log("LinkedIn access token:", accessToken ? `${accessToken.substring(0, 20)}...` : "NOT FOUND");
+      console.log("LinkedIn member URN:", memberUrn || "NOT FOUND");
+      
+      if (!accessToken || !memberUrn) {
+        toast.error("LinkedIn not connected", {
+          description: "Please connect your LinkedIn account in Settings first",
+        });
+        setIsPosting(false);
+        return;
+      }
+      
+      // Post to LinkedIn via backend API
+      const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/api/v1/posts/linkedin`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${userToken}`
+        },
+        body: JSON.stringify({
+          access_token: accessToken,
+          member_urn: memberUrn,
+          content: generatedPost
+        })
+      });
+      
+      console.log("Backend response status:", response.status);
+      
+      if (!response.ok) {
+        const errorData = await response.json();
+        console.error("Backend error response:", errorData);
+        
+        // If it's an authentication error, clear the token and redirect to login
+        if (response.status === 401) {
+          localStorage.removeItem("token");
+          window.location.href = "/login";
+          throw new Error("Session expired. Please log in again.");
+        }
+        
+        throw new Error(errorData.detail || "Failed to post to LinkedIn");
+      }
+      
+      const data = await response.json();
+      console.log("Backend success response:", data);
+      
+      if (data.success) {
+        toast.success("Posted to LinkedIn", {
+          description: "Your post has been successfully published to LinkedIn",
+        });
+        // Close the preview modal
+        setShowPreview(false);
+      } else {
+        throw new Error(data.message || "Failed to post to LinkedIn");
+      }
+    } catch (err) {
+      console.error("Error posting to LinkedIn:", err);
+      toast.error("Failed to post to LinkedIn", {
+        description: err instanceof Error ? err.message : "An unknown error occurred",
+      });
+    } finally {
+      setIsPosting(false);
+    }
+  };
+
+  const handleSendEmail = async (recipients: string[], subject: string, content: string, attachment?: File) => {
+    if (!generatedPost) return;
+    
+    setIsSendingEmail(true);
+    
+    try {
+      // Check if user is authenticated with our app
+      const userToken = localStorage.getItem("token");
+      console.log("User token:", userToken ? `${userToken.substring(0, 20)}...` : "NOT FOUND");
+      
+      if (!userToken) {
+        toast.error("Not logged in", {
+          description: "Please log in to the application first",
+        });
+        setIsSendingEmail(false);
+        throw new Error("Not logged in");
+      }
+      
+      // Prepare form data for email with attachment
+      const formData = new FormData();
+      
+      // Append recipients as a JSON string (alternative approach)
+      formData.append('to_emails', JSON.stringify(recipients));
+      formData.append('subject', subject);
+      formData.append('body', content);
+      
+      if (attachment) {
+        formData.append('attachment', attachment);
+      }
+      
+      // Send email via backend API
+      const response = await fetch(`${import.meta.env.VITE_BACKEND_URL}/api/v1/emails/with-attachment`, {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${userToken}`
+        },
+        body: formData
+      });
+      
+      console.log("Email API response status:", response.status);
+      
+      if (!response.ok) {
+        const errorData = await response.json();
+        console.error("Email API error response:", errorData);
+        
+        // If it's an authentication error, clear the token and redirect to login
+        if (response.status === 401) {
+          localStorage.removeItem("token");
+          window.location.href = "/login";
+          throw new Error("Session expired. Please log in again.");
+        }
+        
+        throw new Error(Array.isArray(errorData.detail) 
+          ? errorData.detail.map((err: any) => `${err.loc}: ${err.msg}`).join(', ')
+          : errorData.detail || "Failed to send email");
+      }
+      
+      const data = await response.json();
+      console.log("Email API success response:", data);
+      
+      if (data.success) {
+        toast.success("Email Sent", {
+          description: "Your email has been successfully sent",
+        });
+      } else {
+        throw new Error(data.message || "Failed to send email");
+      }
+    } catch (err) {
+      console.error("Error sending email:", err);
+      toast.error("Failed to send email", {
+        description: err instanceof Error ? err.message : "An unknown error occurred",
+      });
+      throw err;
+    } finally {
+      setIsSendingEmail(false);
+    }
+  };
+
+  const handleShowEmailPreview = () => {
+    if (!generatedPost) {
+      toast.error("No post to email", {
+        description: "Please generate a post first",
+      });
+      return;
+    }
+    setShowEmailPreview(true);
   };
 
   return (
@@ -230,13 +488,32 @@ The future is here, and it's exciting!
                   onChange={(e) => setGeneratedPost(e.target.value)}
                   className="glass min-h-[400px] resize-none"
                 />
-                <Button
-                  variant="outline"
-                  className="w-full glass border-primary text-primary hover:bg-primary/20 glow-cyan"
-                >
-                  <Send className="w-4 h-4 mr-2" />
-                  Post to LinkedIn
-                </Button>
+                <div className="flex flex-col sm:flex-row gap-3">
+                  <Button
+                    onClick={() => setShowScheduleModal(true)}
+                    className="flex-1 bg-gradient-to-r from-purple-600 to-purple-800 hover:opacity-90 text-white"
+                    disabled={!generatedPost}
+                  >
+                    <Calendar className="w-4 h-4 mr-2" />
+                    Schedule Post
+                  </Button>
+                  <Button
+                    onClick={handleShowEmailPreview}
+                    className="flex-1 bg-gradient-to-r from-green-600 to-green-800 hover:opacity-90 text-white"
+                    disabled={!generatedPost}
+                  >
+                    <Mail className="w-4 h-4 mr-2" />
+                    Email
+                  </Button>
+                  <Button
+                    onClick={handleShowPreview}
+                    className="flex-1 bg-gradient-to-r from-blue-600 to-blue-800 hover:opacity-90 text-white"
+                    disabled={!generatedPost}
+                  >
+                    <Share className="w-4 h-4 mr-2" />
+                    Post
+                  </Button>
+                </div>
               </motion.div>
             ) : (
               <div className="h-[400px] flex items-center justify-center text-muted-foreground">
@@ -246,6 +523,33 @@ The future is here, and it's exciting!
                 </div>
               </div>
             )}
+            
+            {/* LinkedIn Preview Modal */}
+            <LinkedInPreviewModal
+              isOpen={showPreview}
+              onClose={() => setShowPreview(false)}
+              content={generatedPost}
+              onPost={handlePostToLinkedIn}
+              isPosting={isPosting}
+            />
+            
+            {/* Email Preview Modal */}
+            <EmailPreviewModal
+              isOpen={showEmailPreview}
+              onClose={() => setShowEmailPreview(false)}
+              content={generatedPost}
+              onSend={handleSendEmail}
+              isSending={isSendingEmail}
+            />
+            
+            {/* Schedule Post Modal */}
+            <SchedulePostModal
+              isOpen={showScheduleModal}
+              onClose={() => setShowScheduleModal(false)}
+              content={generatedPost}
+              onSchedule={handleSchedulePost}
+              isScheduling={isScheduling}
+            />
           </motion.div>
         </div>
       </motion.div>

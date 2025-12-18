@@ -29,3 +29,9 @@ class ScheduledPostResponse(BaseModel):
     linkedin_post_id: Optional[str] = None
     created_at: datetime
     updated_at: datetime
+
+class LinkedInPostRequest(BaseModel):
+    access_token: str
+    member_urn: str
+    content: str
+    image_url: Optional[str] = None

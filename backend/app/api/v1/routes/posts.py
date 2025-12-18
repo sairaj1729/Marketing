@@ -1,12 +1,14 @@
 from fastapi import APIRouter, Depends, HTTPException, status
-from typing import List
+from typing import List, Optional
+import os
 from app.models.user import User
-from app.schemas.post import PostGenerateRequest, PostGenerateResponse, ScheduledPostCreate, ScheduledPostUpdate, ScheduledPostResponse
+from app.schemas.post import PostGenerateRequest, PostGenerateResponse, ScheduledPostCreate, ScheduledPostUpdate, ScheduledPostResponse, LinkedInPostRequest
 from app.api.v1.deps import get_current_active_user
 from app.core.ai_service import ai_service
+from app.core.linkedin_service import linkedin_service
 from app.config.database import db
 from app.utils.helpers import is_valid_object_id
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from bson import ObjectId
 
 router = APIRouter(prefix="/posts", tags=["Posts"])
@@ -22,7 +24,7 @@ async def generate_post(request: PostGenerateRequest, current_user: User = Depen
             topic=request.topic,
             tone=request.tone,
             audience=request.audience,
-            url=request.url
+            reference_url=request.url
         )
         
         # Store generated post in database
@@ -53,16 +55,15 @@ async def generate_post_public(request: PostGenerateRequest):
     Generate a LinkedIn post using AI (public endpoint for testing)
     """
     try:
-        # For testing, return a dummy post
-        dummy_post = f"""🚀 {request.topic}: Transforming the Future!
-
-Working with {request.audience} has never been more exciting. Today's innovations in {request.topic} are reshaping how we approach challenges and create opportunities.
-
-The power of {request.tone} communication can make all the difference in connecting with your audience.
-
-#Innovation #{''.join(request.topic.split()).capitalize()} #{''.join(request.audience.split()).capitalize()}"""
-
-        return PostGenerateResponse(post=dummy_post)
+        # Generate post content using AI service
+        generated_content = await ai_service.generate_linkedin_post(
+            topic=request.topic,
+            tone=request.tone,
+            audience=request.audience,
+            reference_url=request.url
+        )
+        
+        return PostGenerateResponse(post=generated_content)
         
     except Exception as e:
         raise HTTPException(
@@ -75,14 +76,30 @@ async def create_scheduled_post(request: ScheduledPostCreate, current_user: User
     """
     Schedule a post for later publishing
     """
+    # Convert scheduled_datetime from ISO format string to datetime object in UTC
+    # The frontend sends time in ISO format with timezone info
+    if isinstance(request.scheduled_datetime, str):
+        scheduled_dt = datetime.fromisoformat(request.scheduled_datetime)
+    else:
+        scheduled_dt = request.scheduled_datetime
+        
+    # Convert to UTC for storage if it's not already
+    if scheduled_dt.tzinfo is None:
+        # If no timezone info, assume it's IST and convert to UTC
+        ist_offset = timezone(timedelta(hours=5, minutes=30))
+        scheduled_dt = scheduled_dt.replace(tzinfo=ist_offset)
+    
+    # Convert to UTC for storage
+    scheduled_dt_utc = scheduled_dt.astimezone(timezone.utc)
+    
     # Create scheduled post document
     scheduled_post_doc = {
         "user_id": str(current_user.id),
         "content": request.content,
-        "scheduled_datetime": request.scheduled_datetime,
+        "scheduled_datetime": scheduled_dt_utc,
         "status": "pending",  # pending, published, failed
-        "created_at": datetime.utcnow(),
-        "updated_at": datetime.utcnow()
+        "created_at": datetime.now(timezone.utc),
+        "updated_at": datetime.now(timezone.utc)
     }
     
     # Insert into database
@@ -181,7 +198,32 @@ async def update_scheduled_post(
     
     # Only update if there's data to update
     if update_data:
-        update_data["updated_at"] = datetime.utcnow()
+        update_data["updated_at"] = datetime.now(timezone.utc)
+        # Handle scheduled_datetime conversion if it's being updated
+        if "scheduled_datetime" in update_data:
+            # Check if it's already a datetime object or a string
+            if isinstance(update_data["scheduled_datetime"], str):
+                # Convert from ISO format string to UTC datetime
+                scheduled_dt = datetime.fromisoformat(update_data["scheduled_datetime"])
+                # Convert to UTC for storage if it's not already
+                if scheduled_dt.tzinfo is None:
+                    # If no timezone info, assume it's IST and convert to UTC
+                    ist_offset = timezone(timedelta(hours=5, minutes=30))
+                    scheduled_dt = scheduled_dt.replace(tzinfo=ist_offset)
+                
+                # Convert to UTC for storage
+                update_data["scheduled_datetime"] = scheduled_dt.astimezone(timezone.utc)
+            elif isinstance(update_data["scheduled_datetime"], datetime):
+                # If it's already a datetime object, ensure it's in UTC
+                scheduled_dt = update_data["scheduled_datetime"]
+                if scheduled_dt.tzinfo is None:
+                    # If no timezone info, assume it's IST and convert to UTC
+                    ist_offset = timezone(timedelta(hours=5, minutes=30))
+                    scheduled_dt = scheduled_dt.replace(tzinfo=ist_offset)
+                
+                # Convert to UTC for storage
+                update_data["scheduled_datetime"] = scheduled_dt.astimezone(timezone.utc)
+            
         await scheduled_posts_collection.update_one(
             {"_id": ObjectId(post_id)},
             {"$set": update_data}
@@ -220,3 +262,57 @@ async def delete_scheduled_post(post_id: str, current_user: User = Depends(get_c
         )
     
     return {"message": "Scheduled post deleted successfully"}
+
+@router.post("/linkedin", response_model=dict)
+async def post_to_linkedin(
+    request: LinkedInPostRequest,
+    current_user: User = Depends(get_current_active_user)
+):
+    """
+    Post content to LinkedIn
+    
+    Args:
+        request: LinkedInPostRequest containing access_token, member_urn, content, and optional image_url
+        current_user: Current authenticated user
+        
+    Returns:
+        Dictionary with success status and LinkedIn post ID
+    """
+    try:
+        # Post content to LinkedIn
+        result = linkedin_service.post_content(
+            access_token=request.access_token,
+            member_urn=request.member_urn,
+            content=request.content,
+            image_url=request.image_url
+        )
+        
+        if result["success"]:
+            # Store the post in our database for tracking
+            linkedin_posts_collection = db.get_collection("linkedin_posts")
+            post_doc = {
+                "user_id": str(current_user.id),
+                "linkedin_post_id": result["linkedin_post_id"],
+                "content": request.content,
+                "image_url": request.image_url,
+                "posted_at": datetime.utcnow(),
+                "status": "published"
+            }
+            await linkedin_posts_collection.insert_one(post_doc)
+            
+            return {
+                "success": True,
+                "message": "Post published to LinkedIn successfully",
+                "linkedin_post_id": result["linkedin_post_id"]
+            }
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=result["message"]
+            )
+            
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to post to LinkedIn: {str(e)}"
+        )
